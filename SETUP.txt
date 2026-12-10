@@ -1,0 +1,46 @@
+SeatSpot — phone setup (offline zip)
+====================================
+
+Is folder me poora engine hai. Internet sirf 2 cheezon ke liye chahiye:
+  1. Node.js install (ek hi baar)
+  2. IRCTC se chart data (search karte waqt)
+
+STEP 1 — Termux (agar phone me nahi hai)
+  F-Droid se "Termux" install karo (Play Store wala purana hai).
+  Ek baar kholo.
+
+STEP 2 — Ye zip phone me le jao
+  USB / Google Drive / WhatsApp (Document bhejo) se phone me copy karo.
+  Phir Termux me ye lines chalao:
+
+    termux-setup-storage
+    cd ~/storage/downloads
+    unzip SeatSpot-phone-setup.zip
+    cd seatspot-phone
+    bash install-local.sh
+
+  (Zip Downloads folder me hai to yahi path sahi hai.)
+
+STEP 3 — Chrome me kholo
+    http://localhost:4040
+  Menu (3 dots) → "Add to Home screen".
+
+STEP 4 — Do Android settings (ek hi baar)
+  1. Settings → Apps → Termux → Battery → "Unrestricted"
+  2. F-Droid se "Termux:Boot" install karo, ek baar kholo
+
+Baad me kuch nahi karna
+  * engine band hua        → 3 second me khud wapas
+  * phone restart          → khud chalu
+  * naya version           → internet par khud download
+  * log dekho              → tail -f ~/seatspot/engine.log
+  * chalu karna ho         → ~/seatspot/run-engine.sh
+
+Files
+  install-local.sh   installer (ye chalao)
+  engine.mjs         chart engine
+  irctcChart.js      IRCTC chart reader
+  seatspot.html      app (ek hi file, offline)
+  run-engine.sh      keep-alive supervisor
+  setup-phone.sh     purana online installer (zip me extra, zaroorat nahi)
+  version.txt        app build number
