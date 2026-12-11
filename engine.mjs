@@ -24,7 +24,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ChartEngineError, analyseChart, fetchSchedule } from './irctcChart.js'
+import { ChartEngineError, analyseChart, checkIrctc, fetchSchedule } from './irctcChart.js'
 
 const PORT = Number(process.env.PORT) || 4040
 const HOST = process.env.HOST || '0.0.0.0'
@@ -129,6 +129,32 @@ code{background:#f1f5f9;padding:2px 6px;border-radius:6px}</style></head>
 <p>It downloads the app from ${CLOUD} and then serves it here.</p>
 </body></html>`
 
+/** Is the internet itself up? Used with checkIrctc() so a failure can be told apart. */
+async function probeInternet() {
+  const started = Date.now()
+  const endpoints = ['https://www.google.com/generate_204', `${CLOUD}/engine/version.txt`]
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, { signal: AbortSignal.timeout(7_000) })
+      if (response.ok || response.status === 204) {
+        return {
+          ok: true,
+          ms: Date.now() - started,
+          message: 'This device can reach the internet.',
+        }
+      }
+    } catch {
+      // Try the next endpoint before deciding there is no internet.
+    }
+  }
+  return {
+    ok: false,
+    ms: Date.now() - started,
+    message: 'This device could not reach the internet.',
+    detail: 'No endpoint answered.',
+  }
+}
+
 /** Anything the engine does not answer itself goes to the deployed Worker. */
 async function proxyToCloud(req, res, url) {
   try {
@@ -161,6 +187,20 @@ const server = createServer(async (req, res) => {
 
   if (url.pathname === '/api/health') {
     return send(res, 200, { status: 'ok', engine: 'irctc-chart', app: Boolean(appHtml), startedAt: STARTED_AT })
+  }
+
+  // Self-check for the app: internet, IRCTC timetable and IRCTC chart system,
+  // each with its own yes/no and reason. Nothing is cached, so it reports the
+  // network as it is right now.
+  if (url.pathname === '/api/diagnose') {
+    const [check, internet] = await Promise.all([checkIrctc(), probeInternet()])
+    console.log(
+      `[engine] diagnose: internet=${internet.ok} timetable=${check.timetable.ok} chart=${check.chart.ok} (${check.ms}ms)`,
+    )
+    return send(res, 200, {
+      mode: 'irctc',
+      check: { ...check, internet, ok: internet.ok && check.timetable.ok && check.chart.ok },
+    })
   }
 
   // The timetable has to come from IRCTC, not from the public page the Worker

@@ -374,6 +374,95 @@ async function readChart({ trainNumber, journeyDate, boardingStation }) {
 }
 
 /**
+ * Self-check: can THIS device reach IRCTC at all?
+ *
+ * Two independent probes, both with only two short attempts so the answer comes
+ * in seconds and never hides behind the normal six-try retry loop:
+ *   1. the timetable service
+ *   2. the chart service (a real composition request for today)
+ * A failure is returned, not thrown: the app shows which part failed and why.
+ */
+function irctcDateIso(date) {
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+async function probeStep(run) {
+  const started = Date.now()
+  try {
+    const result = await run()
+    const value = typeof result === 'string' ? { message: result } : result
+    return { ok: true, ms: Date.now() - started, ...value }
+  } catch (error) {
+    return {
+      ok: false,
+      ms: Date.now() - started,
+      message: error?.message || 'IRCTC did not answer.',
+      code: error?.code || 'CHART_SOURCE_UNREACHABLE',
+      detail: error?.detail || '',
+    }
+  }
+}
+
+export async function checkIrctc({ trainNumber = '12615', boardingStation = 'MAS' } = {}) {
+  const started = Date.now()
+  const train = String(trainNumber)
+  const boarding = String(boardingStation).toUpperCase()
+
+  const timetable = await probeStep(async () => {
+    const raw = await requestJson(
+      `${IRCTC_BASE}/eticketing/protected/mapps1/trnscheduleenquiry/${encodeURIComponent(train)}`,
+      {},
+      { attempts: 2, timeoutMs: 7000 },
+    )
+    const stops = Array.isArray(raw?.stationList) ? raw.stationList.length : 0
+    if (stops === 0) {
+      throw new ChartEngineError(
+        `IRCTC answered, but sent no timetable for train ${train}.`,
+        'CHART_TRAIN_NOT_FOUND',
+        404,
+      )
+    }
+    return { message: `IRCTC sent the timetable (${stops} stops for train ${train}).` }
+  })
+
+  const chart = await probeStep(async () => {
+    const raw = await requestJson(
+      `${IRCTC_BASE}/online-charts/api/trainComposition`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ trainNo: train, jDate: irctcDateIso(new Date()), boardingStation: boarding }),
+      },
+      { attempts: 2, timeoutMs: 7000 },
+    )
+    if (!raw || typeof raw !== 'object') {
+      throw new ChartEngineError('IRCTC sent an empty chart response.', 'CHART_SOURCE_ERROR', 502)
+    }
+    if (raw.error) {
+      return { ok: true, chartPrepared: false, message: `IRCTC chart system answered: ${raw.error}.` }
+    }
+    const chartPrepared = chartVersionOf(raw) > 0
+    return {
+      ok: true,
+      chartPrepared,
+      message: chartPrepared
+        ? 'IRCTC chart system answered and a chart exists for this train.'
+        : 'IRCTC chart system answered. No chart is prepared for this train yet.',
+    }
+  })
+
+  return {
+    at: new Date().toISOString(),
+    ms: Date.now() - started,
+    trainNumber: train,
+    irctcReachable: timetable.ok && chart.ok,
+    timetable,
+    chart,
+  }
+}
+
+/**
  * Chart entry point.
  *
  *  - fresh cache      → answered instantly, IRCTC is not called
